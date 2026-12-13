@@ -1,0 +1,55 @@
+services:
+  postgres:
+    restart: unless-stopped
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${DB_NAME:-opspilot}
+      POSTGRES_USER: ${DB_USER:-opspilot}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+
+  ai-service:
+    restart: unless-stopped
+    build: ./ai-service
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-opspilot}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-opspilot}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN in .env}
+    depends_on:
+      postgres: { condition: service_healthy }
+    # Not published: only the backend calls it, over the Compose network.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 10s
+      retries: 5
+
+  backend:
+    restart: unless-stopped
+    build: ./backend
+    environment:
+      DB_HOST: postgres
+      DB_NAME: ${DB_NAME:-opspilot}
+      DB_USER: ${DB_USER:-opspilot}
+      DB_PASSWORD: ${DB_PASSWORD}
+      AI_SERVICE_URL: http://ai-service:8000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    depends_on:
+      postgres: { condition: service_healthy }
+      ai-service: { condition: service_healthy }
+    ports:
+      - "8080:8080"
+
+  frontend:
+    restart: unless-stopped
+    build: ./frontend
+    depends_on: [backend]
+    ports:
+      - "3000:80"
+
+volumes:
+  pgdata:

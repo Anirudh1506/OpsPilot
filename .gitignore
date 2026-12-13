@@ -1,0 +1,33 @@
+# Secrets: real values live only in .env (see .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local dev database (scripts/dev-db.sh) and logs
+.local/
+*.log
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+coverage/
+
+# Java (backend/.gitignore covers the rest)
+target/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
