@@ -33,6 +33,10 @@ public class Incident {
     private List<String> affectedServices;
     private Instant startedAt;
     private Instant endedAt;
+    private Instant detectedAt;
+    private Instant resolvedAt;
+    private String rootCause;
+    private String resolutionSummary;
     private UUID simulationRunId;
     private UUID createdBy;
     private Instant createdAt;
@@ -44,7 +48,7 @@ public class Incident {
     }
 
     Incident(UUID organizationId, String title, String description, Severity severity, List<String> affectedServices,
-             Instant startedAt, Instant endedAt, UUID simulationRunId, UUID createdBy) {
+             Instant startedAt, Instant detectedAt, Instant endedAt, UUID simulationRunId, UUID createdBy) {
         this.id = UUID.randomUUID();
         this.organizationId = organizationId;
         this.title = title;
@@ -54,6 +58,7 @@ public class Incident {
         this.affectedServices = affectedServices;
         this.startedAt = startedAt;
         this.endedAt = endedAt;
+        this.detectedAt = detectedAt;
         this.simulationRunId = simulationRunId;
         this.createdBy = createdBy;
         this.createdAt = Instant.now();
@@ -61,14 +66,30 @@ public class Incident {
     }
 
     /** Validates and applies a lifecycle transition, returning the audit record to persist. */
-    IncidentStatusChange transitionTo(IncidentStatus target, String reason, UUID userId) {
+    public IncidentStatusChange transitionTo(IncidentStatus target, String reason, UUID userId) {
         if (!status.allowedNext().contains(target)) {
             throw new IllegalStateException("Cannot move incident from " + status + " to " + target);
         }
         var change = new IncidentStatusChange(id, status, target, reason, userId);
         status = target;
         updatedAt = Instant.now();
+        if (target == IncidentStatus.RESOLVED) {
+            resolvedAt = updatedAt;
+            if (endedAt == null) {
+                endedAt = updatedAt;
+            }
+        }
         return change;
+    }
+
+    public void recordFindings(String rootCause, String resolutionSummary) {
+        if (rootCause != null) {
+            this.rootCause = rootCause;
+        }
+        if (resolutionSummary != null) {
+            this.resolutionSummary = resolutionSummary;
+        }
+        this.updatedAt = Instant.now();
     }
 
     void update(String title, String description, Severity severity, List<String> affectedServices,
@@ -91,6 +112,10 @@ public class Incident {
     public List<String> getAffectedServices() { return affectedServices; }
     public Instant getStartedAt() { return startedAt; }
     public Instant getEndedAt() { return endedAt; }
+    public Instant getDetectedAt() { return detectedAt; }
+    public Instant getResolvedAt() { return resolvedAt; }
+    public String getRootCause() { return rootCause; }
+    public String getResolutionSummary() { return resolutionSummary; }
     public UUID getSimulationRunId() { return simulationRunId; }
     public UUID getCreatedBy() { return createdBy; }
     public Instant getCreatedAt() { return createdAt; }

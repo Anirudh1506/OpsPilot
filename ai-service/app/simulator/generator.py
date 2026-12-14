@@ -9,7 +9,7 @@ import hashlib
 import random
 from datetime import datetime, timedelta
 from statistics import fmean
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from app.metrics_catalog import METRICS_CATALOG
 from app.simulator.environment import DB_MAX_CONNECTIONS, METRIC_SOURCES, SERVICES
@@ -22,6 +22,14 @@ class Run(TypedDict):
     id: str
     scenario_id: str
     onset_at: datetime  # timezone-aware UTC
+    mitigated_at: NotRequired[datetime | None]  # set when an approved remediation fixed the cause
+
+
+def _active(run: Run, t: datetime) -> bool:
+    """Scenario effects apply until the scenario ends on its own or a remediation mitigates it."""
+    if _minutes_since_onset(run, t) >= SCENARIOS[run["scenario_id"]]["duration_min"]:
+        return False
+    return not run.get("mitigated_at") or t < run["mitigated_at"]
 
 
 def _rng(*parts: object) -> random.Random:
@@ -48,8 +56,8 @@ def _signals(service: str, t: datetime, runs: list[Run]) -> dict[str, float]:
     for run in runs:
         scenario = SCENARIOS[run["scenario_id"]]
         m = _minutes_since_onset(run, t)
-        if m >= scenario["duration_min"]:
-            continue  # mitigated: back to baseline
+        if not _active(run, t):
+            continue  # over or mitigated: back to baseline
         for effect in scenario["effects"]:
             if effect["service"] != service or m < effect["start"]:
                 continue
@@ -126,7 +134,7 @@ def get_logs(runs: list[Run], service: str, start: datetime, end: datetime, leve
             scenario = SCENARIOS[run["scenario_id"]]
             m = round(_minutes_since_onset(run, t))
             for log in scenario["logs"]:
-                if log["service"] == service and log["start"] <= m < scenario["duration_min"] \
+                if log["service"] == service and log["start"] <= m and _active(run, t) \
                         and (m - log["start"]) % log["every"] == 0:
                     entries.append({"timestamp": t + timedelta(seconds=rng.randrange(60)), "level": log["level"],
                                     "message": log["message"]})

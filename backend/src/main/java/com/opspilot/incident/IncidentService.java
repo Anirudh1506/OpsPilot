@@ -11,9 +11,11 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.opspilot.aiservice.AiServiceClient;
+import com.opspilot.audit.AuditService;
 import com.opspilot.auth.CurrentUser;
 import com.opspilot.incident.IncidentDtos.CreateIncidentRequest;
 import com.opspilot.incident.IncidentDtos.UpdateIncidentRequest;
@@ -27,19 +29,24 @@ public class IncidentService {
     private final IncidentRepository incidents;
     private final IncidentStatusChangeRepository statusChanges;
     private final AiServiceClient aiService;
+    private final AuditService audit;
+    private final TransactionTemplate tx;
 
     public IncidentService(IncidentRepository incidents, IncidentStatusChangeRepository statusChanges,
-                           AiServiceClient aiService) {
+                           AiServiceClient aiService, AuditService audit, TransactionTemplate tx) {
+        this.tx = tx;
         this.incidents = incidents;
         this.statusChanges = statusChanges;
         this.aiService = aiService;
+        this.audit = audit;
     }
 
     @Transactional
     public Incident create(CurrentUser user, CreateIncidentRequest r) {
         validateTimeRange(r.startedAt(), r.endedAt());
         var incident = new Incident(user.organizationId(), r.title().trim(), r.description() == null ? "" : r.description(),
-                r.severity(), List.copyOf(r.affectedServices()), r.startedAt(), r.endedAt(), null, user.userId());
+                r.severity(), List.copyOf(r.affectedServices()), r.startedAt(),
+                r.detectedAt() != null ? r.detectedAt() : Instant.now(), r.endedAt(), null, user.userId());
         return persistNew(incident, user);
     }
 
@@ -51,9 +58,10 @@ public class IncidentService {
     public Incident createFromScenario(CurrentUser user, String scenarioId) {
         var run = aiService.createSimulationRun(user.organizationId(), scenarioId);
         var s = run.incident();
+        // Impact began at the fault's onset; the alert (detection) fired startedAt in the AI service's terms.
         var incident = new Incident(user.organizationId(), s.title(), s.description(), Severity.valueOf(s.severity()),
-                List.copyOf(s.affectedServices()), s.startedAt(), null, run.id(), user.userId());
-        return persistNew(incident, user);
+                List.copyOf(s.affectedServices()), run.onsetAt(), s.startedAt(), null, run.id(), user.userId());
+        return tx.execute(status -> persistNew(incident, user));
     }
 
     @Transactional(readOnly = true)
@@ -97,6 +105,11 @@ public class IncidentService {
         } catch (IllegalStateException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
         }
+        if (target == IncidentStatus.RESOLVED && reason != null && !reason.isBlank()) {
+            incident.recordFindings(null, reason);
+        }
+        audit.record(incident.getOrganizationId(), incident.getId(), user.userId(), "INCIDENT_STATUS_CHANGED",
+                java.util.Map.of("to", target.name(), "reason", reason == null ? "" : reason));
         return incident;
     }
 
@@ -109,6 +122,8 @@ public class IncidentService {
     private Incident persistNew(Incident incident, CurrentUser user) {
         incidents.save(incident);
         statusChanges.save(new IncidentStatusChange(incident.getId(), null, IncidentStatus.OPEN, "Incident created", user.userId()));
+        audit.record(incident.getOrganizationId(), incident.getId(), user.userId(), "INCIDENT_CREATED",
+                java.util.Map.of("title", incident.getTitle(), "severity", incident.getSeverity().name()));
         return incident;
     }
 

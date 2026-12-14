@@ -40,12 +40,12 @@ body='{"scenarioId":"nope"}'
 check "unknown scenario -> 400" "$(code -X POST "$B/api/incidents/from-scenario" -H "$AUTH_A" -H "$J" -d "$body")" "400"
 
 echo "Lifecycle"
-for t in INVESTIGATING AWAITING_APPROVAL COMPLETED; do
+for t in INVESTIGATING AWAITING_APPROVAL RESOLVED; do
   body="{\"targetStatus\":\"$t\",\"reason\":\"smoke\"}"
   check "-> $t" "$(code -X POST "$B/api/incidents/$ID/transitions" -H "$AUTH_A" -H "$J" -d "$body")" "200"
 done
 body='{"targetStatus":"INVESTIGATING"}'
-check "COMPLETED is terminal -> 409" "$(code -X POST "$B/api/incidents/$ID/transitions" -H "$AUTH_A" -H "$J" -d "$body")" "409"
+check "RESOLVED is terminal -> 409" "$(code -X POST "$B/api/incidents/$ID/transitions" -H "$AUTH_A" -H "$J" -d "$body")" "409"
 check "history has 4 entries" "$(curl -s "$B/api/incidents/$ID/history" -H "$AUTH_A" | json "len(d)")" "4"
 
 echo "Tenant isolation"

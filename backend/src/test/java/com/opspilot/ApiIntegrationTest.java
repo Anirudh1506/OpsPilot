@@ -7,6 +7,11 @@ import static org.hamcrest.Matchers.hasKey;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -17,6 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -159,7 +165,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.allowedTransitions", containsInAnyOrder("INVESTIGATING", "CANCELLED")));
 
         mvc.perform(as(s, json(post("/api/incidents/" + id + "/transitions"), """
-                {"targetStatus":"COMPLETED"}"""))).andExpect(status().isConflict());
+                {"targetStatus":"RESOLVED"}"""))).andExpect(status().isConflict());
         mvc.perform(as(s, json(post("/api/incidents/" + id + "/transitions"), """
                 {"targetStatus":"INVESTIGATING","reason":"Starting investigation"}"""))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("INVESTIGATING"));
@@ -168,7 +174,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.severity").value("SEV1")).andExpect(jsonPath("$.title").value("Checkout errors"))
                 .andExpect(jsonPath("$.affectedServices", hasSize(2)));
         mvc.perform(as(s, json(post("/api/incidents/" + id + "/transitions"), """
-                {"targetStatus":"COMPLETED"}"""))).andExpect(status().isOk());
+                {"targetStatus":"RESOLVED"}"""))).andExpect(status().isOk());
 
         // terminal: no edits, no transitions
         mvc.perform(as(s, json(patch("/api/incidents/" + id), """
@@ -180,7 +186,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(3)))
                 .andExpect(jsonPath("$[0].toStatus").value("OPEN"))
                 .andExpect(jsonPath("$[1].reason").value("Starting investigation"))
-                .andExpect(jsonPath("$[2].toStatus").value("COMPLETED"));
+                .andExpect(jsonPath("$[2].toStatus").value("RESOLVED"));
     }
 
     @Test
@@ -274,5 +280,128 @@ class ApiIntegrationTest {
                 .andExpect(header().string("X-Correlation-ID", "abc-123"));
         mvc.perform(get("/actuator/health").header("X-Correlation-ID", "bad value\ninjected"))
                 .andExpect(header().string("X-Correlation-ID", not("bad value\ninjected")));
+    }
+
+    // ---- investigations, approvals, audit ----------------------------------------------------
+
+    Session member(Session admin) throws Exception {
+        var email = "m-" + UUID.randomUUID() + "@example.com";
+        mvc.perform(as(admin, json(post("/api/users"), """
+                {"email":"%s","displayName":"Mo","password":"correct-horse-battery","role":"MEMBER"}""".formatted(email))))
+                .andExpect(status().isCreated());
+        var login = mvc.perform(json(post("/api/auth/login"), """
+                {"email":"%s","password":"correct-horse-battery"}""".formatted(email))).andReturn().getResponse().getContentAsString();
+        return new Session(JsonPath.read(login, "$.token"), admin.orgId());
+    }
+
+    static Map<String, Object> remote(String status, String outcome, UUID actionId, boolean withResults) {
+        var progress = new java.util.HashMap<String, Object>();
+        progress.put("usage", Map.of("total_tokens", 9000, "llm_calls", 6, "tool_calls", 7));
+        progress.put("report", Map.of("root_cause", "order-service 2.14.0 introduced an NPE", "category", "deployment_regression",
+                "root_cause_service", "order-service", "confidence", 0.95));
+        progress.put("actions", List.of(Map.of("id", actionId.toString(), "type", "rollback_deployment", "service", "order-service",
+                "version", "2.14.0", "rationale", "Roll back", "risk", "low", "evidence_ids", List.of("E2", "E3"))));
+        if (outcome != null) {
+            progress.put("outcome", outcome);
+        }
+        if (withResults) {
+            progress.put("remediation_results", List.of(Map.of("action_id", actionId.toString(), "type", "rollback_deployment",
+                    "service", "order-service", "outcome", "mitigated", "recovered", true, "executed_at", Instant.now().toString(),
+                    "verification", List.of())));
+        }
+        var doc = new java.util.HashMap<String, Object>();
+        doc.put("status", status);
+        doc.put("completion_reason", "sufficient_evidence");
+        doc.put("progress", progress);
+        return doc;
+    }
+
+    @Test
+    void investigationApprovalAndResolution() throws Exception {
+        var admin = register("Acme");
+        var incidentId = createIncident(admin);
+        var org = UUID.fromString(admin.orgId());
+        var invId = UUID.randomUUID();
+        var actionId = UUID.randomUUID();
+        when(aiService.startInvestigation(eq(org), any(), eq(30000), eq("banyan"))).thenReturn(Map.of("id", invId.toString(), "provider", "heuristic"));
+
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), """
+                {"tokenBudget":30000}"""))).andExpect(status().isAccepted()).andExpect(jsonPath("$.id").value(invId.toString()));
+        // idempotent: a second start returns the active investigation
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), """
+                {"tokenBudget":30000}"""))).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(invId.toString()));
+        verify(aiService, times(1)).startInvestigation(any(), any(), anyInt(), any());
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId))).andExpect(jsonPath("$.status").value("INVESTIGATING"));
+
+        when(aiService.getInvestigation(invId, org)).thenReturn(remote("AWAITING_APPROVAL", null, actionId, false));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId + "/investigation"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_APPROVAL")).andExpect(jsonPath("$.tokensUsed").value(9000))
+                .andExpect(jsonPath("$.progress.report.category").value("deployment_regression"));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId))).andExpect(jsonPath("$.status").value("AWAITING_APPROVAL"))
+                .andExpect(jsonPath("$.rootCause").value("order-service 2.14.0 introduced an NPE"));
+        mvc.perform(as(admin, get("/api/approvals"))).andExpect(jsonPath("$", hasSize(1)));
+
+        var decision = "/api/incidents/" + incidentId + "/actions/" + actionId + "/decision";
+        mvc.perform(as(member(admin), json(post(decision), """
+                {"approved":true}"""))).andExpect(status().isForbidden());
+        mvc.perform(as(admin, json(post(decision), """
+                {"approved":true,"reason":"Matches the deployment timeline"}"""))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+        verify(aiService).submitDecisions(eq(invId), eq(org), argThat(
+                d -> d.size() == 1 && Boolean.TRUE.equals(d.get(0).get("approved"))));
+        mvc.perform(as(admin, json(post(decision), """
+                {"approved":false}"""))).andExpect(status().isConflict());
+
+        when(aiService.getInvestigation(invId, org)).thenReturn(remote("COMPLETED", "resolved", actionId, true));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId + "/investigation"))).andExpect(jsonPath("$.outcome").value("resolved"));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId))).andExpect(jsonPath("$.status").value("RESOLVED"))
+                .andExpect(jsonPath("$.resolvedAt").exists());
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId + "/actions"))).andExpect(jsonPath("$[0].status").value("EXECUTED"));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId + "/audit")))
+                .andExpect(jsonPath("$[*].action", contains("INCIDENT_CREATED", "INVESTIGATION_STARTED",
+                        "INVESTIGATION_AWAITING_APPROVAL", "REMEDIATION_APPROVED", "REMEDIATION_EXECUTED", "INVESTIGATION_COMPLETED")))
+                .andExpect(jsonPath("$[3].details.reason").value("Matches the deployment timeline"))
+                .andExpect(jsonPath("$[3].actorName").value("Admin"))
+                .andExpect(jsonPath("$[2].actorName").value("OpsPilot (system)"));
+        mvc.perform(as(admin, get("/api/stats"))).andExpect(jsonPath("$.investigations.total").value(1))
+                .andExpect(jsonPath("$.actionsByStatus.EXECUTED").value(1)).andExpect(jsonPath("$.incidentsByStatus.RESOLVED").value(1));
+
+        // another tenant sees none of it
+        var other = register("Globex");
+        mvc.perform(as(other, get("/api/incidents/" + incidentId + "/investigation"))).andExpect(status().isNotFound());
+        mvc.perform(as(other, json(post(decision), """
+                {"approved":true}"""))).andExpect(status().isNotFound());
+        mvc.perform(as(other, get("/api/incidents/" + incidentId + "/audit"))).andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void failedInvestigationFailsIncidentAndCanBeRetried() throws Exception {
+        var admin = register("Acme");
+        var incidentId = createIncident(admin);
+        var org = UUID.fromString(admin.orgId());
+        var first = UUID.randomUUID();
+        when(aiService.startInvestigation(eq(org), any(), anyInt(), any()))
+                .thenReturn(Map.of("id", first.toString(), "provider", "heuristic"), Map.of("id", UUID.randomUUID().toString(), "provider", "heuristic"));
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), "{}"))).andExpect(status().isAccepted());
+        when(aiService.getInvestigation(first, org)).thenReturn(Map.of("status", "FAILED", "error", "RuntimeError: boom", "progress", Map.of()));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId + "/investigation"))).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.error").value("RuntimeError: boom"));
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId))).andExpect(jsonPath("$.status").value("FAILED"));
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), "{}"))).andExpect(status().isAccepted());
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId))).andExpect(jsonPath("$.status").value("INVESTIGATING"));
+    }
+
+    @Test
+    void investigationValidationAndTerminalIncidents() throws Exception {
+        var admin = register("Acme");
+        var incidentId = createIncident(admin);
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), """
+                {"tokenBudget":100}"""))).andExpect(status().isBadRequest());
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), """
+                {"memoryStrategy":"everything"}"""))).andExpect(status().isBadRequest());
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/transitions"), """
+                {"targetStatus":"CANCELLED"}"""))).andExpect(status().isOk());
+        mvc.perform(as(admin, json(post("/api/incidents/" + incidentId + "/investigations"), "{}"))).andExpect(status().isConflict());
+        mvc.perform(as(admin, get("/api/incidents/" + incidentId + "/investigation"))).andExpect(status().isNotFound());
     }
 }

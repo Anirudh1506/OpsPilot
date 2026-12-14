@@ -113,6 +113,7 @@
 					<!-- Tests run against a separate database (created by scripts/dev-db.sh). -->
 					<environmentVariables>
 						<DB_NAME>opspilot_test</DB_NAME>
+						<OPSPILOT_RECONCILER_ENABLED>false</OPSPILOT_RECONCILER_ENABLED>
 					</environmentVariables>
 				</configuration>
 			</plugin>

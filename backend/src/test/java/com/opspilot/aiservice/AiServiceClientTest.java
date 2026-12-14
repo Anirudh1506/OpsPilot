@@ -69,4 +69,27 @@ class AiServiceClientTest {
         assertThatThrownBy(() -> client.createSimulationRun(org, "x"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }
+
+    @Test
+    void investigationContract() {
+        var inv = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        server.expect(requestTo("http://ai/internal/investigations"))
+                .andExpect(content().json("""
+                        {"organization_id":"%s","token_budget":30000,"memory_strategy":"banyan","incident":{"title":"t"}}""".formatted(org)))
+                .andRespond(withStatus(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"id\":\"" + inv + "\",\"status\":\"QUEUED\",\"provider\":\"heuristic\"}"));
+        assertThat(client.startInvestigation(org, java.util.Map.of("title", "t"), 30000, "banyan")).containsEntry("provider", "heuristic");
+
+        server.reset();
+        server.expect(requestTo("http://ai/internal/investigations")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT));
+        assertThatThrownBy(() -> client.startInvestigation(org, java.util.Map.of(), 30000, "banyan"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        server.reset();
+        server.expect(requestTo("http://ai/internal/investigations/" + inv + "/decisions"))
+                .andExpect(content().json("""
+                        {"organization_id":"%s","decisions":[{"action_id":"a","approved":true}]}""".formatted(org)))
+                .andRespond(withStatus(HttpStatus.CONFLICT));
+        assertThat(client.submitDecisions(inv, org, java.util.List.of(java.util.Map.of("action_id", "a", "approved", true)))).isFalse();
+    }
 }

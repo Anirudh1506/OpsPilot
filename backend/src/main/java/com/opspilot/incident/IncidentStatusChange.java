@@ -27,7 +27,7 @@ public class IncidentStatusChange {
     protected IncidentStatusChange() {
     }
 
-    IncidentStatusChange(UUID incidentId, IncidentStatus from, IncidentStatus to, String reason, UUID changedBy) {
+    public IncidentStatusChange(UUID incidentId, IncidentStatus from, IncidentStatus to, String reason, UUID changedBy) {
         this.id = UUID.randomUUID();
         this.incidentId = incidentId;
         this.fromStatus = from;

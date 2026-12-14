@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.opspilot.auth.CurrentUser;
+import com.opspilot.investigation.InvestigationService;
 import com.opspilot.incident.IncidentDtos.CreateFromScenarioRequest;
 import com.opspilot.incident.IncidentDtos.CreateIncidentRequest;
 import com.opspilot.incident.IncidentDtos.IncidentResponse;
@@ -34,9 +35,11 @@ import com.opspilot.incident.IncidentDtos.UpdateIncidentRequest;
 public class IncidentController {
 
     private final IncidentService service;
+    private final InvestigationService investigations;
 
-    public IncidentController(IncidentService service) {
+    public IncidentController(IncidentService service, InvestigationService investigations) {
         this.service = service;
+        this.investigations = investigations;
     }
 
     @PostMapping
@@ -74,7 +77,12 @@ public class IncidentController {
     @PostMapping("/{id}/transitions")
     public IncidentResponse transition(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
                                        @Valid @RequestBody TransitionRequest request) {
-        return IncidentResponse.from(service.transition(CurrentUser.from(jwt), id, request.targetStatus(), request.reason()));
+        var user = CurrentUser.from(jwt);
+        var incident = service.transition(user, id, request.targetStatus(), request.reason());
+        if (request.targetStatus() == IncidentStatus.CANCELLED) {
+            investigations.cancelActive(user, id);
+        }
+        return IncidentResponse.from(incident);
     }
 
     @GetMapping("/{id}/history")

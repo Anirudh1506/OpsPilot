@@ -5,11 +5,11 @@ import { mockApi } from './test-utils.ts'
 afterEach(() => { vi.unstubAllGlobals(); tokenStore.clear() })
 
 test('surfaces problem+json detail and status', async () => {
-  mockApi([{ method: 'POST', path: '/api/incidents/x/transitions', status: 409, body: { title: 'Conflict', detail: 'Cannot move incident from OPEN to COMPLETED' } }])
-  const err = await api.transition('x', 'COMPLETED', '').catch((e) => e)
+  mockApi([{ method: 'POST', path: '/api/incidents/x/transitions', status: 409, body: { title: 'Conflict', detail: 'Cannot move incident from OPEN to RESOLVED' } }])
+  const err = await api.transition('x', 'RESOLVED', '').catch((e) => e)
   expect(err).toBeInstanceOf(ApiError)
   expect(err.status).toBe(409)
-  expect(err.message).toBe('Cannot move incident from OPEN to COMPLETED')
+  expect(err.message).toBe('Cannot move incident from OPEN to RESOLVED')
 })
 
 test('sends bearer token and signs out on 401', async () => {

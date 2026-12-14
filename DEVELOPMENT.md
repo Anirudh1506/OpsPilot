@@ -76,15 +76,22 @@ All settings come from environment variables with local defaults:
 | `INTERNAL_API_TOKEN` | backend, ai-service | `dev-internal-token` (required in Compose) |
 | `BACKEND_URL` | Vite dev proxy | `http://localhost:8080` |
 
-`ai-service` also reads `ai-service/.env` if it exists (python-dotenv).
+`ai-service` also reads `ai-service/.env` if it exists (python-dotenv). The optional AI variables (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`,
+`OPSPILOT_LLM_PROVIDER`, `OPSPILOT_TOOL_TRANSPORT`, ...) are listed in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Tests
 `scripts/dev-db.sh start` first: the Python and Spring Boot tests use the separate `opspilot_test` database.
 ```bash
-cd ai-service && uv run pytest     # 27: simulator fingerprints, internal API, health
-cd backend && ./mvnw test          # 20: auth, tenancy, lifecycle, validation, AI client contract
-cd frontend && npm test            # 9: API client, login, incident detail, system status
-scripts/smoke-test.sh              # end-to-end, against a running stack
+cd ai-service && uv run pytest     # 81: tools, simulator, RAG, memory, LLM provider (fake client), investigations, MCP, API
+cd backend && ./mvnw test          # 24: auth, tenancy, lifecycle, investigations, approvals, audit, AI client contract
+cd frontend && npm test            # 13: API client, login, incident detail, investigation workspace
+scripts/smoke-test.sh              # 21 HTTP checks against a running stack
+scripts/e2e.sh                     # 3 full investigations (create → investigate → approve → resolved) against a running stack
+```
+
+Benchmark (writes `ai-service/eval-results/benchmark.{md,json}`; see [docs/EVALUATION.md](docs/EVALUATION.md)):
+```bash
+cd ai-service && DATABASE_URL=postgresql://opspilot:opspilot@localhost:5432/opspilot_test uv run python -m app.eval.benchmark
 ```
 
 Note: if your shell exports a stale `VIRTUAL_ENV`, uv prints a warning and ignores it. Run `unset VIRTUAL_ENV` to silence it.

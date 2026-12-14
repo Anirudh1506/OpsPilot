@@ -3,7 +3,7 @@ import { api, setUnauthorizedHandler, tokenStore, type AuthResponse, type User }
 
 type Auth = { user: User | null; loading: boolean; signIn: (r: AuthResponse) => void; signOut: () => void }
 
-const AuthContext = createContext<Auth | null>(null)
+export const AuthContext = createContext<Auth | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)

@@ -5,6 +5,8 @@ import IncidentDetail from './pages/IncidentDetail.tsx'
 import Incidents from './pages/Incidents.tsx'
 import Login from './pages/Login.tsx'
 import NewIncident from './pages/NewIncident.tsx'
+import Approvals from './pages/Approvals.tsx'
+import Stats from './pages/Stats.tsx'
 
 function Layout() {
   const { user, loading, signOut } = useAuth()
@@ -19,6 +21,8 @@ function Layout() {
         <nav className="space-y-1 text-sm">
           <NavLink to="/" end className={link}>Dashboard</NavLink>
           <NavLink to="/incidents" className={link}>Incidents</NavLink>
+          <NavLink to="/approvals" className={link}>Approvals</NavLink>
+          <NavLink to="/stats" className={link}>Statistics</NavLink>
         </nav>
         <div className="mt-auto border-t border-slate-700 pt-3 text-xs">
           <div className="text-slate-200">{user.displayName}</div>
@@ -42,6 +46,8 @@ export default function App() {
             <Route path="/incidents" element={<Incidents />} />
             <Route path="/incidents/new" element={<NewIncident />} />
             <Route path="/incidents/:id" element={<IncidentDetail />} />
+            <Route path="/approvals" element={<Approvals />} />
+            <Route path="/stats" element={<Stats />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

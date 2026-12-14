@@ -23,6 +23,7 @@ public final class IncidentDtos {
             @NotNull Severity severity,
             @NotEmpty @Size(max = 20) List<@Pattern(regexp = "[a-z0-9][a-z0-9-]{0,62}") String> affectedServices,
             @NotNull Instant startedAt,
+            Instant detectedAt,
             Instant endedAt) {
     }
 
@@ -44,12 +45,14 @@ public final class IncidentDtos {
 
     public record IncidentResponse(UUID id, String title, String description, Severity severity, IncidentStatus status,
                                    Set<IncidentStatus> allowedTransitions, List<String> affectedServices,
-                                   Instant startedAt, Instant endedAt, UUID simulationRunId, UUID createdBy,
+                                   Instant startedAt, Instant detectedAt, Instant endedAt, Instant resolvedAt,
+                                   String rootCause, String resolutionSummary, UUID simulationRunId, UUID createdBy,
                                    Instant createdAt, Instant updatedAt) {
 
-        static IncidentResponse from(Incident i) {
+        public static IncidentResponse from(Incident i) {
             return new IncidentResponse(i.getId(), i.getTitle(), i.getDescription(), i.getSeverity(), i.getStatus(),
-                    i.getStatus().allowedNext(), i.getAffectedServices(), i.getStartedAt(), i.getEndedAt(),
+                    i.getStatus().allowedNext(), i.getAffectedServices(), i.getStartedAt(), i.getDetectedAt(), i.getEndedAt(),
+                    i.getResolvedAt(), i.getRootCause(), i.getResolutionSummary(),
                     i.getSimulationRunId(), i.getCreatedBy(), i.getCreatedAt(), i.getUpdatedAt());
         }
     }

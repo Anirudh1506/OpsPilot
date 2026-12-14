@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-type Route = { method?: string; path: string | RegExp; status?: number; body: unknown }
+export type Route = { method?: string; path: string | RegExp; status?: number; body: unknown }
 
 /** Stubs fetch with JSON responses matched by method + path. Returns the mock for call assertions. */
 export function mockApi(routes: Route[]) {

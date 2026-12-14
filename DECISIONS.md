@@ -12,8 +12,7 @@ CloudWatch can be added later as one more data source. `boto3` was removed until
 Python project (pyproject, uv.lock, metrics_catalog.py, tools.py) moved into `ai-service/`.
 
 **D4. One database, separate schema ownership.** Spring Boot owns the `public` schema through Flyway
-(`backend/src/main/resources/db/migration`). Python owns `sim` (simulator runs; created by idempotent DDL at startup)
-and later `ai` (embeddings, checkpoints, memory). Neither service writes the other's tables.
+(`backend/src/main/resources/db/migration`). Python owns `sim` and `ai` (see D22). Neither service writes the other's tables.
 
 **D5. Only Spring Boot is reachable from the browser.** Nginx (Docker) and the Vite proxy (dev) forward only
 `/api` and `/actuator` to Spring Boot. The AI service has no published port in Compose.
@@ -27,8 +26,8 @@ HTTP client timeouts come from `spring.http.clients.*` (2s connect, 5s read).
 **D8. Health semantics.** The AI service always answers `/health` and reports `DEGRADED` if its DB is down.
 Spring Boot treats anything except `UP` as `DOWN`, so `/actuator/health` returns 503 and readiness fails.
 
-**D9 (proposed for Milestone 3). LLM provider:** Anthropic Claude through its Python SDK, behind a thin
-provider interface so other providers can be added. The API key comes from the `ANTHROPIC_API_KEY` env var.
+**D9. LLM provider:** Anthropic Claude through its Python SDK, behind a two-method provider interface (see D21). The API key comes from the
+`ANTHROPIC_API_KEY` env var; the SDK's other credential sources (e.g. `ant auth login`) also work when running outside Docker.
 
 **D10. Docker resilience.** Nginx resolves `backend` on each request through Docker's DNS (`resolver 127.0.0.11`), with a
 3-second connect timeout. With a static upstream, nginx refused to start when the backend wasn't up yet (seen on
@@ -48,7 +47,7 @@ resources return 404, not 403, so ids can't be probed. Registration is open and 
 ADMINs add members.
 
 **D14. Lifecycle rules live in one place**, `IncidentStatus.allowedNext()`. The API returns `allowedTransitions`, so the UI
-never duplicates them. Every change is appended to `incident_status_changes`, which acts as the audit trail. COMPLETED and CANCELLED are terminal
+never duplicates them. Every change is appended to `incident_status_changes`, which acts as the audit trail. RESOLVED (formerly COMPLETED, renamed in V3) and CANCELLED are terminal
 and read-only. Optimistic locking (`version`) turns concurrent edits into 409.
 
 **D15. Simulator: deterministic generation, no stored telemetry.** Metrics, logs and events are computed from scenario
@@ -70,3 +69,43 @@ Move to an httpOnly cookie plus CSRF protection if the threat model requires it.
 
 **D20. Remote calls happen outside DB transactions.** `createFromScenario` calls Python first, then opens the transaction.
 A DB failure afterwards leaves a harmless orphaned simulation run, rather than holding a transaction open during an HTTP call.
+
+## Completion phase
+
+**D21. A deterministic heuristic provider is the offline default and the baseline.** No API key is available in this environment, and the
+benchmark must be reproducible. `HeuristicProvider` produces the same Pydantic outputs as Claude from rules over the same inputs, so the
+graph, tools, citations, approvals and memory are exercised identically. Its token usage is labelled "estimate". Trade-off: its 100% scores
+reflect scenarios it was tuned on, and are reported as such.
+
+**D22. Python owns its schema migrations.** Plain `V<NNN>__*.sql` files in `ai-service/migrations`, applied at startup in a transaction under
+an advisory lock and recorded in `public.ai_schema_migrations`. This replaced idempotent DDL in code. Flyway stays Spring-only, so the two
+services never migrate each other's schemas. LangGraph creates its own checkpoint tables in `ai`.
+
+**D23. The AI service owns investigation state; Spring keeps a summary.** The graph state, evidence and report live in Python
+(`ai.investigations.progress` + checkpoints). Spring stores what the business needs (status, tokens, outcome, root cause, actions) and syncs it
+on read and from a 5-second reconciler. This avoids a callback channel from Python into Spring (D5's direction of trust stays one-way).
+Trade-off: up to one reconciler interval of staleness when no one is watching.
+
+**D24. Approval lives in Spring, execution in Python.** Spring checks the role (ADMIN), stores and audits each decision, and only sends
+decisions to Python once none are pending. Python resumes the graph with compare-and-set on `AWAITING_APPROVAL` and executes each action
+idempotently by action id. Actions are a fixed enum over the simulator; the model cannot invent new action types or targets outside the service enum.
+
+**D25. Tenancy over MCP comes from headers, not tool arguments.** The MCP server reads `X-Organization-Id` and `X-Detected-At`, set by the
+trusted client. Tools have no organization argument, so model output cannot change tenant scope.
+
+**D26. The agent calls tools through its own MCP endpoint in Compose.** It costs a loopback HTTP hop per call, but it means the MCP path is the
+one that runs and is tested end to end, not a side feature. Tests and the benchmark use in-process dispatch (`OPSPILOT_TOOL_TRANSPORT=local`) for speed.
+
+**D27. Offline hashing embedder by default; Voyage when configured.** Keeps tests deterministic and credential-free. Retrieval relies on
+hybrid search (vector + PostgreSQL full text, RRF) so lexical matches still work. Changing the embedder re-embeds the corpus (rows are keyed
+by embedder name).
+
+**D28. Memory is a prior, never evidence.** Memories are shown only to the hypothesis step and cannot be cited. A memory becomes verified only
+after a human-approved remediation is executed and recovery is observed. This keeps an unverified past guess from being reported as fact.
+
+**D29. Budget tiers instead of free-form limits.** The budget picks a tier (model, effort, breadth limits), and 20% (≥ 2,500 tokens) is reserved
+for the report, so every investigation ends with a report. Simple to explain in the UI and to benchmark.
+
+**D30. Every stop produces a report.** Iteration, tool and budget limits, refuted hypotheses and LLM errors all route to the report node
+(heuristic fallback on LLM errors). The completion reason is shown, and a non-sufficient stop says the cause is unconfirmed.
+

@@ -19,6 +19,14 @@ services:
     environment:
       DATABASE_URL: postgresql://${DB_USER:-opspilot}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-opspilot}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN in .env}
+      # Optional. Without ANTHROPIC_API_KEY the deterministic heuristic provider reasons instead of Claude.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPSPILOT_LLM_PROVIDER: ${OPSPILOT_LLM_PROVIDER:-}
+      # Optional. Without VOYAGE_API_KEY the offline hashing embedder is used.
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      # The agent calls its tools through the service's own MCP endpoint, so the MCP path is what runs in the stack.
+      OPSPILOT_TOOL_TRANSPORT: ${OPSPILOT_TOOL_TRANSPORT:-mcp}
+      OPSPILOT_MCP_URL: http://127.0.0.1:8000/mcp/
     depends_on:
       postgres: { condition: service_healthy }
     # Not published: only the backend calls it, over the Compose network.

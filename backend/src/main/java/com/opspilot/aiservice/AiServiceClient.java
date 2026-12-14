@@ -67,6 +67,58 @@ public class AiServiceClient {
         }
     }
 
+    public Map<String, Object> startInvestigation(UUID organizationId, Map<String, Object> incident, int tokenBudget, String memoryStrategy) {
+        try {
+            return call(() -> restClient.post().uri("/internal/investigations")
+                    .body(Map.of("organization_id", organizationId, "incident", incident, "token_budget", tokenBudget,
+                            "memory_strategy", memoryStrategy))
+                    .retrieve().body(MAP));
+        } catch (ResponseStatusException e) {
+            if (e.getCause() instanceof HttpClientErrorException.UnprocessableContent) {
+                // The incident itself is out of scope (e.g. a service outside the simulated estate), not a contract bug.
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The AI service can't investigate this incident: affected services must be simulated services", e);
+            }
+            throw e;
+        }
+    }
+
+    public Map<String, Object> getInvestigation(UUID investigationId, UUID organizationId) {
+        return call(() -> restClient.get().uri("/internal/investigations/{id}?organization_id={org}", investigationId, organizationId)
+                .retrieve().body(MAP));
+    }
+
+    /** decisions: [{action_id, approved, decided_by, reason}]. Returns false if the AI service had already resumed (409). */
+    public boolean submitDecisions(UUID investigationId, UUID organizationId, List<Map<String, Object>> decisions) {
+        try {
+            call(() -> restClient.post().uri("/internal/investigations/{id}/decisions", investigationId)
+                    .body(Map.of("organization_id", organizationId, "decisions", decisions)).retrieve().toBodilessEntity());
+            return true;
+        } catch (ResponseStatusException e) {
+            if (e.getCause() instanceof HttpClientErrorException.Conflict) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    public void cancelInvestigation(UUID investigationId, UUID organizationId) {
+        try {
+            call(() -> restClient.post().uri("/internal/investigations/{id}/cancel?organization_id={org}", investigationId, organizationId)
+                    .retrieve().toBodilessEntity());
+        } catch (ResponseStatusException e) {
+            if (!(e.getCause() instanceof HttpClientErrorException.Conflict)) {
+                throw e;  // 409: already finished, nothing to cancel
+            }
+        }
+    }
+
+    public Map<String, Object> config() {
+        return call(() -> restClient.get().uri("/internal/config").retrieve().body(MAP));
+    }
+
+    private static final ParameterizedTypeReference<Map<String, Object>> MAP = new ParameterizedTypeReference<>() {};
+
     /**
      * Unreachable or 5xx -> 503 (dependency down). Any other 4xx -> 502: our two services disagree on the
      * contract, which is a bug, not an outage. 404 passes through for callers that give it a meaning.

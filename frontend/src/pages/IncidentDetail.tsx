@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, SEVERITIES, type Incident, type IncidentStatus, type Severity, type StatusChange } from '../api.ts'
 import { label, SeverityBadge, StatusBadge } from '../components/Badges.tsx'
 import { Card, ErrorText, formatTime, inputClass, secondaryButtonClass } from '../components/ui.tsx'
+import InvestigationWorkspace from '../components/InvestigationWorkspace.tsx'
+import { AuthContext } from '../auth.tsx'
 
 export default function IncidentDetail() {
   const { id = '' } = useParams()
@@ -11,12 +13,17 @@ export default function IncidentDetail() {
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const canApprove = useContext(AuthContext)?.user?.role === 'ADMIN'
 
   const load = useCallback(() => {
     api.getIncident(id).then(setIncident).catch((e) => setError(e.message))
     api.history(id).then(setHistory).catch(() => {})
   }, [id])
   useEffect(load, [load])
+  const refresh = useCallback(() => {
+    api.getIncident(id).then(setIncident).catch(() => {})
+    api.history(id).then(setHistory).catch(() => {})
+  }, [id])
 
   async function act(action: () => Promise<Incident>) {
     setBusy(true)
@@ -39,7 +46,7 @@ export default function IncidentDetail() {
   const terminal = incident.allowedTransitions.length === 0
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="max-w-6xl space-y-6">
       <div>
         <Link to="/incidents" className="text-sm text-sky-700 hover:underline">← Incidents</Link>
         <div className="mt-2 flex items-center gap-3">
@@ -55,8 +62,11 @@ export default function IncidentDetail() {
             <dl className="grid grid-cols-3 gap-y-3 text-sm">
               <dt className="text-slate-500">Description</dt><dd className="col-span-2 whitespace-pre-wrap">{incident.description || '—'}</dd>
               <dt className="text-slate-500">Affected services</dt><dd className="col-span-2">{incident.affectedServices.join(', ')}</dd>
-              <dt className="text-slate-500">Started</dt><dd className="col-span-2">{formatTime(incident.startedAt)}</dd>
+              <dt className="text-slate-500">Impact started</dt><dd className="col-span-2">{formatTime(incident.startedAt)}</dd>
+              <dt className="text-slate-500">Detected</dt><dd className="col-span-2">{formatTime(incident.detectedAt)}</dd>
               <dt className="text-slate-500">Ended</dt><dd className="col-span-2">{formatTime(incident.endedAt)}</dd>
+              {incident.rootCause && <><dt className="text-slate-500">Root cause</dt><dd className="col-span-2">{incident.rootCause}</dd></>}
+              {incident.resolutionSummary && <><dt className="text-slate-500">Resolution</dt><dd className="col-span-2">{incident.resolutionSummary}</dd></>}
               <dt className="text-slate-500">Source</dt><dd className="col-span-2">{incident.simulationRunId ? 'Simulated scenario' : 'Reported manually'}</dd>
               <dt className="text-slate-500">Severity</dt>
               <dd className="col-span-2">
@@ -67,6 +77,7 @@ export default function IncidentDetail() {
               </dd>
             </dl>
           </Card>
+          <InvestigationWorkspace incident={incident} canApprove={canApprove} onIncidentChange={refresh} />
           <Card title="Status history">
             <ol className="space-y-3 border-l border-slate-200 pl-4">
               {history.map((h) => (

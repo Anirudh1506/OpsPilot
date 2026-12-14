@@ -6,6 +6,7 @@ Times are minutes relative to the run's onset (minute 0 = when the fault starts)
 - logs: emit `message` every `every` minutes from `start` (until the scenario ends).
 - events: deployments and config changes; negative offsets happened before onset.
 - ground_truth: what a correct investigation concludes. Never sent to the agent or the UI.
+  remediation lists the actions that actually mitigate the fault (matched on type, service and key).
 """
 
 # Routine change history in every run, so a deployment is never the evidence by mere existence.
@@ -45,6 +46,7 @@ SCENARIOS: dict[str, dict] = {
                 "no recent deployment or config change on payment-api",
             ],
             "red_herrings": ["payment-api routine WARN logs about declined cards"],
+            "remediation": [],
         },
     },
     "db-connection-pool-exhaustion": {
@@ -98,6 +100,7 @@ SCENARIOS: dict[str, dict] = {
                 "database query latency near baseline (contradicts slow-query hypothesis)",
             ],
             "red_herrings": ["notification-service deployment 1.9.3 twenty minutes before onset"],
+            "remediation": [{"type": "revert_config", "service": "order-service", "key": "report.export.concurrency"}],
         },
     },
     "deployment-regression": {
@@ -134,6 +137,7 @@ SCENARIOS: dict[str, dict] = {
                 "latency, database and downstream services at baseline",
             ],
             "red_herrings": [],
+            "remediation": [{"type": "rollback_deployment", "service": "order-service"}],
         },
     },
     "downstream-degradation": {
@@ -173,6 +177,7 @@ SCENARIOS: dict[str, dict] = {
                 "no recent deployments or config changes on either service",
             ],
             "red_herrings": ["order-service CPU drifting slightly upward"],
+            "remediation": [{"type": "set_config", "service": "order-service", "key": "notification.dispatch.mode"}],
         },
     },
     "resource-exhaustion": {
@@ -217,6 +222,7 @@ SCENARIOS: dict[str, dict] = {
                 "database-service at baseline",
             ],
             "red_herrings": ["user-service 3.8.0 deployment the previous day"],
+            "remediation": [{"type": "revert_config", "service": "user-service", "key": "session.cache.max_entries"}],
         },
     },
     "slow-queries": {
@@ -259,6 +265,7 @@ SCENARIOS: dict[str, dict] = {
                 "connections elevated but below max (contradicts pool exhaustion)",
             ],
             "red_herrings": [],
+            "remediation": [{"type": "rollback_deployment", "service": "database-service"}],
         },
     },
 }
